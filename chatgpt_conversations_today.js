@@ -16,41 +16,65 @@
   const DB_VERSION = 10;
   const DB_STORE_NAME = "conversations";
 
-  let db;
+  function todayUnixRangeSeconds() {
+    const now = new Date();
+    const start =
+      new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+    return { start, end: start + 86400 };
+  }
 
-  const DBOpenRequest = window.indexedDB.open(DB_NAME, DB_VERSION);
-  // TODO: Implement handling of database version changes later
+  function filterConversationsUpdatedToday(conversations) {
+    const { start, end } = todayUnixRangeSeconds();
+    return conversations.filter(
+      (c) => !c.isArchived && c.updateTime >= start && c.updateTime < end,
+    );
+  }
 
-  // Register two event handlers to act on the database being opened successfully, or not
-  DBOpenRequest.onerror = (event) => {
-    console.error("Error loading database.");
-  };
+  /** Turnos de usuario van en índices impares. */
+  function userTurnMessages(messages) {
+    return messages.filter((_, index) => index % 2 !== 0);
+  }
 
-  DBOpenRequest.onsuccess = async (event) => {
-    console.log("Database initialised.");
-
-    // Store the result of opening the database in the db variable.
-    db = DBOpenRequest.result;
-
-    const conversationsToday = await getConversationsToday();
-
-    console.log(conversationsToday);
-  };
-
-  // TODO: Filter only today's conversations
-  async function getConversationsToday() {
+  function openDatabase() {
     return new Promise((resolve, reject) => {
-      const conversationsStore = db
-        .transaction(DB_STORE_NAME)
-        .objectStore(DB_STORE_NAME);
-
-      const request = conversationsStore.getAll();
-
-      request.onsuccess = (event) => {
-        const conversations = event.target.result;
-
-        resolve(conversations);
+      const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+      request.onerror = () => reject(new Error("Error loading database."));
+      request.onupgradeneeded = () => {
+        // Añadir object stores / índices aquí cuando se use DB_VERSION.
       };
+      request.onsuccess = () => resolve(request.result);
     });
   }
+
+  function getAllConversations(db) {
+    return new Promise((resolve, reject) => {
+      const store = db.transaction(DB_STORE_NAME).objectStore(DB_STORE_NAME);
+      const request = store.getAll();
+      request.onerror = () => reject(new Error("Error reading conversations."));
+      request.onsuccess = (event) => resolve(event.target.result);
+    });
+  }
+
+  async function getConversationsToday(db) {
+    const all = await getAllConversations(db);
+    return filterConversationsUpdatedToday(all);
+  }
+
+  async function main() {
+    try {
+      const db = await openDatabase();
+      console.log("Database initialised.");
+
+      const conversationsToday = await getConversationsToday(db);
+      const conversationsTodayQuestions = conversationsToday.map((conv) =>
+        userTurnMessages(conv.messages),
+      );
+
+      console.log(conversationsTodayQuestions);
+    } catch (err) {
+      console.error(err.message ?? err);
+    }
+  }
+
+  main();
 })();
